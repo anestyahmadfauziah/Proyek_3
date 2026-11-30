@@ -26,7 +26,7 @@ import {
 import { supabase } from "../lib/supabaseClient";
 
 const API_URL = (
-  import.meta.env.VITE_API_URL || "http://localhost:8080"
+  import.meta.env.VITE_API_URL || "https://backend-proyek-d00f8.containers.snapdeploy.app"
 ).replace(/\/$/, "");
 
 const KATEGORI = [

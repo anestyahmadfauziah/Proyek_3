@@ -520,7 +520,10 @@ function Nutrisi() {
     setMemuatMakanan(true);
     muatCatatanMakanan(idRelasi, modeNutrisi)
       .then((data) => {
-        if (masihAktif) setCatatanMakanan(data);
+        if (masihAktif) {
+          setCatatanMakanan(data);
+          setError("");
+        }
       })
       .catch((err) => {
         if (!masihAktif) return;

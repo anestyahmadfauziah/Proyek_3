@@ -18,7 +18,21 @@ import {
   X,
   ClipboardList,
 } from "lucide-react";
-import { supabase } from "../lib/supabaseClient";
+import {
+  getCurrentUser,
+  getMaternalProfiles,
+  getPregnancies,
+  getChildrenProfiles,
+  getGrowthRecords,
+  getSessionAccessToken,
+  analyzeGrowthRecord,
+  saveMaternalProfile,
+  savePregnancy,
+  saveChildProfile,
+  updatePregnancyAfterBirth,
+  deleteChildProfile,
+  saveGrowthRecord,
+} from "../services/SikecilService";
 
 const today = () => {
   const d = new Date();
@@ -518,7 +532,7 @@ export default function SiKecil() {
 
     try {
       const { data: authData, error: authError } =
-        await supabase.auth.getUser();
+        await getCurrentUser();
       if (authError) throw authError;
 
       const currentUser = authData.user;
@@ -532,11 +546,7 @@ export default function SiKecil() {
         return;
       }
 
-      const { data: ibuRows, error: ibuError } = await supabase
-        .from("maternal_profiles")
-        .select("*")
-        .eq("user_id", currentUser.id)
-        .order("created_at", { ascending: true });
+      const { data: ibuRows, error: ibuError } = await getMaternalProfiles(currentUser.id);
 
       if (ibuError) throw ibuError;
 
@@ -546,11 +556,7 @@ export default function SiKecil() {
 
       let pregnancies = [];
       if (currentMother) {
-        const { data, error: pregnancyError } = await supabase
-          .from("pregnancies")
-          .select("*")
-          .eq("mother_id", currentMother.id)
-          .order("created_at", { ascending: false });
+        const { data, error: pregnancyError } = await getPregnancies(currentMother.id);
 
         if (pregnancyError) throw pregnancyError;
         pregnancies = data || [];
@@ -565,11 +571,7 @@ export default function SiKecil() {
             : pregnancies[0]?.id || "";
       setSelectedId(nextPregnancyId);
 
-      const { data: children, error: childError } = await supabase
-        .from("children_profiles")
-        .select("*")
-        .eq("user_id", currentUser.id)
-        .order("created_at", { ascending: true });
+      const { data: children, error: childError } = await getChildrenProfiles(currentUser.id);
 
       if (childError) throw childError;
 
@@ -585,12 +587,7 @@ export default function SiKecil() {
       setSelectedAnakId(nextChildId);
 
       if (nextChildId) {
-        const { data: records, error: growthError } = await supabase
-          .from("growth_records")
-          .select("*")
-          .eq("child_id", nextChildId)
-          .order("tanggal_pengukuran", { ascending: false })
-          .order("created_at", { ascending: false });
+        const { data: records, error: growthError } = await getGrowthRecords(nextChildId);
 
         if (growthError) throw growthError;
         setPengukuran(records || []);
@@ -618,28 +615,20 @@ export default function SiKecil() {
         setHasilAnalisis({});
         return;
       }
-      const tokenResult = await supabase.auth.getSession();
-      const token = tokenResult.data?.session?.access_token;
+      const token = await getSessionAccessToken();
       const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:8080";
       const hasilBaru = {};
       await Promise.all(pengukuran.map(async (record) => {
         try {
-          const response = await fetch(`${apiUrl}/api/pertumbuhan/analisis`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
-            },
-            body: JSON.stringify({
-              child_id: selectedChild.id,
-              jenis_kelamin: selectedChild.jenis_kelamin,
-              tanggal_lahir: selectedChild.tanggal_lahir,
-              tanggal_pengukuran: record.tanggal_pengukuran,
-              berat_kg: record.berat_kg,
-              panjang_tinggi_cm: record.panjang_tinggi_cm,
-              lingkar_kepala_cm: record.lingkar_kepala_cm,
-              posisi_pengukuran: hitungHari(selectedChild.tanggal_lahir, record.tanggal_pengukuran) < 730 ? "berbaring" : "berdiri",
-            }),
+          const response = await analyzeGrowthRecord({
+            apiUrl,
+            token,
+            child: selectedChild,
+            record,
+            posisiPengukuran:
+              hitungHari(selectedChild.tanggal_lahir, record.tanggal_pengukuran) < 730
+                ? "berbaring"
+                : "berdiri",
           });
           if (!response.ok) throw new Error(response.status === 404 ? "Endpoint analisis WHO belum tersedia di backend." : `Server merespons ${response.status}.`);
           hasilBaru[record.id] = { data: await response.json(), error: "", loading: false };
@@ -663,29 +652,11 @@ export default function SiKecil() {
 
     setSaving(true);
     try {
-      let result;
-
-      if (ibu) {
-        result = await supabase
-          .from("maternal_profiles")
-          .update({
-            nama_ibu: formIbu.nama_ibu.trim(),
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", ibu.id)
-          .eq("user_id", user.id)
-          .select()
-          .single();
-      } else {
-        result = await supabase
-          .from("maternal_profiles")
-          .insert({
-            user_id: user.id,
-            nama_ibu: formIbu.nama_ibu.trim(),
-          })
-          .select()
-          .single();
-      }
+      const result = await saveMaternalProfile({
+        userId: user.id,
+        motherId: ibu?.id,
+        namaIbu: formIbu.nama_ibu.trim(),
+      });
 
       if (result.error) throw result.error;
       setModalIbu(false);
@@ -712,16 +683,12 @@ export default function SiKecil() {
 
     setSaving(true);
     try {
-      const { data, error: insertError } = await supabase
-        .from("pregnancies")
-        .insert({
-          mother_id: ibu.id,
-          hpht: formHamil.hpht,
-          hpl,
-          catatan: formHamil.catatan.trim() || null,
-        })
-        .select()
-        .single();
+      const { data, error: insertError } = await savePregnancy({
+        motherId: ibu.id,
+        hpht: formHamil.hpht,
+        hpl,
+        catatan: formHamil.catatan.trim() || null,
+      });
 
       if (insertError) throw insertError;
 
@@ -768,46 +735,22 @@ export default function SiKecil() {
 
     setSaving(true);
     try {
-      const { data: child, error: childError } = await supabase
-        .from("children_profiles")
-        .insert({
-          user_id: user.id,
-          pregnancy_id: selectedPregnancy.id,
-          nama: formLahir.nama.trim(),
-          tanggal_lahir: formLahir.tanggal_persalinan,
-          jenis_kelamin: formLahir.jenis_kelamin,
-          hpht: selectedPregnancy.hpht,
-          hpl: selectedPregnancy.hpl,
-          berat_lahir_kg:
-            formLahir.berat_lahir_kg === ""
-              ? null
-              : Number(formLahir.berat_lahir_kg),
-          panjang_lahir_cm:
-            formLahir.panjang_lahir_cm === ""
-              ? null
-              : Number(formLahir.panjang_lahir_cm),
-        })
-        .select()
-        .single();
+      const { data: child, error: childError } = await saveChildProfile({
+        userId: user.id,
+        pregnancy: selectedPregnancy,
+        formLahir,
+      });
 
       if (childError) throw childError;
 
-      const { error: pregnancyError } = await supabase
-        .from("pregnancies")
-        .update({
-          status: "lahir",
-          tanggal_persalinan: formLahir.tanggal_persalinan,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", selectedPregnancy.id);
+      const { error: pregnancyError } = await updatePregnancyAfterBirth(
+        selectedPregnancy.id,
+        formLahir.tanggal_persalinan
+      );
 
       if (pregnancyError) {
         // Hapus anak yang baru dibuat bila pembaruan kehamilan gagal.
-        await supabase
-          .from("children_profiles")
-          .delete()
-          .eq("id", child.id)
-          .eq("user_id", user.id);
+        await deleteChildProfile(child.id, user.id);
         throw pregnancyError;
       }
 
@@ -851,22 +794,10 @@ export default function SiKecil() {
 
     setSaving(true);
     try {
-      const { error: insertError } = await supabase
-        .from("growth_records")
-        .insert({
-          child_id: selectedChild.id,
-          tanggal_pengukuran: formGrowth.tanggal_pengukuran,
-          berat_kg: formGrowth.berat_kg === "" ? null : Number(formGrowth.berat_kg),
-          panjang_tinggi_cm:
-            formGrowth.panjang_tinggi_cm === ""
-              ? null
-              : Number(formGrowth.panjang_tinggi_cm),
-          lingkar_kepala_cm:
-            formGrowth.lingkar_kepala_cm === ""
-              ? null
-              : Number(formGrowth.lingkar_kepala_cm),
-          catatan: formGrowth.catatan.trim() || null,
-        });
+      const { error: insertError } = await saveGrowthRecord({
+        childId: selectedChild.id,
+        formGrowth,
+      });
 
       if (insertError) throw insertError;
 

@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Turnstile } from "@marsidev/react-turnstile";
+import ReCAPTCHA from "react-google-recaptcha";
 import { supabase } from "../lib/supabaseClient";
 import { useNavigate, useLocation } from "react-router-dom";
 
@@ -12,7 +12,6 @@ import {
   ArrowLeft,
   Check,
 } from "lucide-react";
-
 
 /* =========================================================
    GOOGLE LOGO
@@ -94,11 +93,8 @@ function Auth() {
     konfirmasiPassword: "",
   });
 
-  const [showRegisterPassword, setShowRegisterPassword] =
-    useState(false);
-
-  const [showConfirmPassword, setShowConfirmPassword] =
-    useState(false);
+  const [showRegisterPassword, setShowRegisterPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   /* =======================================================
      LUPA PASSWORD STATE
@@ -113,12 +109,40 @@ function Auth() {
   const [authLoading, setAuthLoading] = useState(false);
 
   /* =======================================================
-     CLOUDFLARE TURNSTILE CAPTCHA
+     GOOGLE reCAPTCHA v2 & BACKEND API
   ======================================================= */
 
   const [captchaToken, setCaptchaToken] = useState("");
   const captchaRef = useRef(null);
-  const turnstileSiteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY;
+  const recaptchaSiteKey = import.meta.env.VITE_RECAPTCHA_SITE_KEY;
+  const apiBaseUrl = (
+    import.meta.env.VITE_API_URL || "http://localhost:8080"
+  ).replace(/\/$/, "");
+
+  const verifyRecaptchaToken = async (token) => {
+    const response = await fetch(`${apiBaseUrl}/api/auth/verify-captcha`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ token }),
+    });
+
+    let data = {};
+    try {
+      data = await response.json();
+    } catch {
+      data = {};
+    }
+
+    if (!response.ok || !data.success) {
+      throw new Error(
+        data.message || "Verifikasi CAPTCHA gagal. Silakan coba lagi."
+      );
+    }
+
+    return true;
+  };
 
   /* =======================================================
      GANTI MODE
@@ -184,105 +208,117 @@ function Auth() {
       return;
     }
 
-    const { error } = await supabase.auth.signInWithPassword({
-      email: loginForm.email,
-      password: loginForm.password,
-      options: {
-        captchaToken,
-      },
-    });
+    setAuthLoading(true);
 
-    // Token Turnstile hanya boleh digunakan sekali.
-    captchaRef.current?.reset();
-    setCaptchaToken("");
+    try {
+      // 1. Verifikasi token reCAPTCHA v2 ke backend Go
+      await verifyRecaptchaToken(captchaToken);
 
-    if (error) {
+      // 2. Jika CAPTCHA valid, lanjutkan login ke Supabase
+      const { error } = await supabase.auth.signInWithPassword({
+        email: loginForm.email,
+        password: loginForm.password,
+      });
+
+      if (error) {
+        console.error("Login Error:", error);
+        alert(error.message);
+        return;
+      }
+
+      navigate("/dashboard");
+    } catch (error) {
       console.error("Login Error:", error);
-      alert(error.message);
-      return;
+      alert(error.message || "Terjadi kesalahan saat masuk. Silakan coba lagi.");
+    } finally {
+      // Token reCAPTCHA hanya boleh digunakan sekali
+      captchaRef.current?.reset();
+      setCaptchaToken("");
+      setAuthLoading(false);
     }
-
-    navigate("/dashboard");
   };
 
   /* =======================================================
      REGISTER EMAIL + PASSWORD
   ======================================================= */
 
-const handleRegisterSubmit = async (e) => {
-  e.preventDefault();
+  const handleRegisterSubmit = async (e) => {
+    e.preventDefault();
 
-  if (
-    !registerForm.nama ||
-    !registerForm.email ||
-    !registerForm.password ||
-    !registerForm.konfirmasiPassword
-  ) {
-    alert("Mohon lengkapi semua data terlebih dahulu.");
-    return;
-  }
-
-  if (registerForm.password.length < 8) {
-    alert("Kata sandi minimal 8 karakter.");
-    return;
-  }
-
-  if (
-    registerForm.password !==
-    registerForm.konfirmasiPassword
-  ) {
-    alert("Konfirmasi kata sandi tidak sama.");
-    return;
-  }
-
-  if (!captchaToken) {
-    alert("Silakan selesaikan verifikasi CAPTCHA terlebih dahulu.");
-    return;
-  }
-
-  try {
-    const { data, error } = await supabase.auth.signUp({
-      email: registerForm.email,
-      password: registerForm.password,
-
-      options: {
-        data: {
-          nama: registerForm.nama,
-        },
-        emailRedirectTo: `${window.location.origin}/dashboard`,
-        captchaToken,
-      },
-    });
-
-    // Token Turnstile hanya boleh digunakan sekali.
-    captchaRef.current?.reset();
-    setCaptchaToken("");
-
-    if (error) {
-      console.error("Register Error:", error);
-      alert(error.message);
+    if (
+      !registerForm.nama ||
+      !registerForm.email ||
+      !registerForm.password ||
+      !registerForm.konfirmasiPassword
+    ) {
+      alert("Mohon lengkapi semua data terlebih dahulu.");
       return;
     }
 
-    if (data.user) {
-      // Jika sesi langsung tersedia
-      if (data.session) {
-        navigate("/dashboard");
+    if (registerForm.password.length < 8) {
+      alert("Kata sandi minimal 8 karakter.");
+      return;
+    }
+
+    if (registerForm.password !== registerForm.konfirmasiPassword) {
+      alert("Konfirmasi kata sandi tidak sama.");
+      return;
+    }
+
+    if (!captchaToken) {
+      alert("Silakan selesaikan verifikasi CAPTCHA terlebih dahulu.");
+      return;
+    }
+
+    setAuthLoading(true);
+
+    try {
+      // 1. Verifikasi token reCAPTCHA v2 ke backend Go
+      await verifyRecaptchaToken(captchaToken);
+
+      // 2. Jika CAPTCHA valid, lanjutkan daftar akun ke Supabase
+      const { data, error } = await supabase.auth.signUp({
+        email: registerForm.email,
+        password: registerForm.password,
+        options: {
+          data: {
+            nama: registerForm.nama,
+          },
+          emailRedirectTo: `${window.location.origin}/dashboard`,
+        },
+      });
+
+      if (error) {
+        console.error("Register Error:", error);
+        alert(error.message);
         return;
       }
 
-      // Jika harus konfirmasi email
-      alert(
-        "Pendaftaran berhasil! Silakan cek Gmail kamu dan klik link konfirmasi. Setelah email dikonfirmasi, kamu akan langsung diarahkan ke Dashboard Dapur Cerdas tanpa perlu login kembali."
-      );
-    }
-  } catch (error) {
-    console.error("Register Error:", error);
-    alert("Terjadi kesalahan saat mendaftar. Silakan coba lagi.");
-  }
-};
+      if (data.user) {
+        // Jika sesi langsung tersedia
+        if (data.session) {
+          navigate("/dashboard");
+          return;
+        }
 
-  
+        // Jika harus konfirmasi email
+        alert(
+          "Pendaftaran berhasil! Silakan cek Gmail kamu dan klik link konfirmasi. Setelah email dikonfirmasi, kamu akan langsung diarahkan ke Dashboard Dapur Cerdas tanpa perlu login kembali."
+        );
+      }
+    } catch (error) {
+      console.error("Register Error:", error);
+      alert(
+        error.message || "Terjadi kesalahan saat mendaftar. Silakan coba lagi."
+      );
+    } finally {
+      // Token reCAPTCHA hanya boleh digunakan sekali
+      captchaRef.current?.reset();
+      setCaptchaToken("");
+      setAuthLoading(false);
+    }
+  };
+
   /* =======================================================
      LUPA PASSWORD - KIRIM OTP KE EMAIL
   ======================================================= */
@@ -321,200 +357,205 @@ const handleRegisterSubmit = async (e) => {
   };
 
   /* =========================================================
-   CEK JENIS AKUN
-========================================================= */
+     CEK JENIS AKUN
+  ========================================================= */
 
-const isGoogleOnlyAccount = (user) => {
-  const providers = user?.app_metadata?.providers || [];
+  const isGoogleOnlyAccount = (user) => {
+    const providers = user?.app_metadata?.providers || [];
 
-  return (
-    providers.includes("google") &&
-    !providers.includes("email")
-  );
-};
-
- /* =========================================================
-   LUPA PASSWORD - VERIFIKASI OTP
-========================================================= */
-
-const handleVerifyOtpSubmit = async (e) => {
-  e.preventDefault();
-
-  if (!forgotEmail || !/^\d{6}$/.test(otp.trim())) {
-    alert("Masukkan kode OTP 6 digit yang dikirim ke email.");
-    return;
-  }
-
-  setAuthLoading(true);
-
-  const { data, error } = await supabase.auth.verifyOtp({
-    email: forgotEmail,
-    token: otp.trim(),
-    type: "recovery",
-  });
-
-  setAuthLoading(false);
-
-  if (error) {
-    console.error("Verify OTP Error:", error);
-
-    alert(
-      "Kode OTP tidak valid atau sudah kedaluwarsa. Silakan coba lagi."
-    );
-
-    return;
-  }
-
-  // CEK JENIS AKUN
-  if (isGoogleOnlyAccount(data.user)) {
-    await supabase.auth.signOut();
-
-    setOtp("");
-    setMode("login");
-    navigate("/login");
-
-    alert(
-      "Akun ini terdaftar menggunakan Google. Kata sandi tidak dapat diubah melalui fitur ini. Silakan masuk menggunakan akun Google."
-    );
-
-    return;
-  }
-
-  // Jika akun menggunakan email dan password
-  setNewPassword("");
-  setConfirmNewPassword("");
-  setMode("resetPassword");
-};
+    return providers.includes("google") && !providers.includes("email");
+  };
 
   /* =========================================================
-   LUPA PASSWORD - SIMPAN PASSWORD BARU
-========================================================= */
+     LUPA PASSWORD - VERIFIKASI OTP
+  ========================================================= */
 
-const handleUpdatePasswordSubmit = async (e) => {
-  e.preventDefault();
+  const handleVerifyOtpSubmit = async (e) => {
+    e.preventDefault();
 
-  if (newPassword.length < 8) {
-    alert("Kata sandi baru minimal 8 karakter.");
-    return;
-  }
+    if (!forgotEmail || !/^\d{6}$/.test(otp.trim())) {
+      alert("Masukkan kode OTP 6 digit yang dikirim ke email.");
+      return;
+    }
 
-  if (newPassword !== confirmNewPassword) {
-    alert("Konfirmasi kata sandi baru tidak sama.");
-    return;
-  }
+    setAuthLoading(true);
 
-  setAuthLoading(true);
+    const { data, error } = await supabase.auth.verifyOtp({
+      email: forgotEmail,
+      token: otp.trim(),
+      type: "recovery",
+    });
 
-  // Ambil informasi pengguna yang sedang terverifikasi
-  const { data: userData, error: userError } =
-    await supabase.auth.getUser();
-
-  if (userError || !userData.user) {
     setAuthLoading(false);
 
-    alert("Sesi verifikasi tidak ditemukan. Silakan ulangi proses lupa kata sandi.");
+    if (error) {
+      console.error("Verify OTP Error:", error);
 
-    return;
-  }
+      alert(
+        "Kode OTP tidak valid atau sudah kedaluwarsa. Silakan coba lagi."
+      );
 
-  // CEK JENIS AKUN
-  if (isGoogleOnlyAccount(userData.user)) {
+      return;
+    }
+
+    // CEK JENIS AKUN
+    if (isGoogleOnlyAccount(data.user)) {
+      await supabase.auth.signOut();
+
+      setOtp("");
+      setMode("login");
+      navigate("/login");
+
+      alert(
+        "Akun ini terdaftar menggunakan Google. Kata sandi tidak dapat diubah melalui fitur ini. Silakan masuk menggunakan akun Google."
+      );
+
+      return;
+    }
+
+    // Jika akun menggunakan email dan password
+    setNewPassword("");
+    setConfirmNewPassword("");
+    setMode("resetPassword");
+  };
+
+  /* =========================================================
+     LUPA PASSWORD - SIMPAN PASSWORD BARU
+  ========================================================= */
+
+  const handleUpdatePasswordSubmit = async (e) => {
+    e.preventDefault();
+
+    if (newPassword.length < 8) {
+      alert("Kata sandi baru minimal 8 karakter.");
+      return;
+    }
+
+    if (newPassword !== confirmNewPassword) {
+      alert("Konfirmasi kata sandi baru tidak sama.");
+      return;
+    }
+
+    setAuthLoading(true);
+
+    // Ambil informasi pengguna yang sedang terverifikasi
+    const { data: userData, error: userError } = await supabase.auth.getUser();
+
+    if (userError || !userData.user) {
+      setAuthLoading(false);
+
+      alert(
+        "Sesi verifikasi tidak ditemukan. Silakan ulangi proses lupa kata sandi."
+      );
+
+      return;
+    }
+
+    // CEK JENIS AKUN
+    if (isGoogleOnlyAccount(userData.user)) {
+      await supabase.auth.signOut();
+
+      setAuthLoading(false);
+      setMode("login");
+      navigate("/login");
+
+      alert("Akun Google tidak dapat mengubah kata sandi melalui fitur ini.");
+
+      return;
+    }
+
+    // UPDATE PASSWORD
+    const { error } = await supabase.auth.updateUser({
+      password: newPassword,
+    });
+
+    if (error) {
+      setAuthLoading(false);
+
+      console.error("Update Password Error:", error);
+
+      alert(error.message);
+
+      return;
+    }
+
+    // Keluar setelah password berhasil diubah
     await supabase.auth.signOut();
 
     setAuthLoading(false);
+
+    setLoginForm({
+      email: forgotEmail,
+      password: "",
+    });
+
+    setForgotEmail("");
+    setOtp("");
+    setNewPassword("");
+    setConfirmNewPassword("");
+
     setMode("login");
     navigate("/login");
 
     alert(
-      "Akun Google tidak dapat mengubah kata sandi melalui fitur ini."
+      "Kata sandi berhasil diperbarui. Silakan masuk menggunakan kata sandi baru."
     );
-
-    return;
-  }
-
-  // UPDATE PASSWORD
-  const { error } = await supabase.auth.updateUser({
-    password: newPassword,
-  });
-
-  if (error) {
-    setAuthLoading(false);
-
-    console.error("Update Password Error:", error);
-
-    alert(error.message);
-
-    return;
-  }
-
-  // Keluar setelah password berhasil diubah
-  await supabase.auth.signOut();
-
-  setAuthLoading(false);
-
-  setLoginForm({
-    email: forgotEmail,
-    password: "",
-  });
-
-  setForgotEmail("");
-  setOtp("");
-  setNewPassword("");
-  setConfirmNewPassword("");
-
-  setMode("login");
-  navigate("/login");
-
-  alert(
-    "Kata sandi berhasil diperbarui. Silakan masuk menggunakan kata sandi baru."
-  );
-};
+  };
 
   /* =======================================================
      GOOGLE LOGIN
   ======================================================= */
 
   const handleGoogleLogin = async () => {
-  const { error } = await supabase.auth.signInWithOAuth({
-    provider: "google",
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
 
-    options: {
-      redirectTo: `${window.location.origin}/dashboard`,
+      options: {
+        redirectTo: `${window.location.origin}/dashboard`,
 
-      queryParams: {
-        prompt: "select_account",
+        queryParams: {
+          prompt: "select_account",
+        },
       },
-    },
-  });
+    });
 
-  if (error) {
-    console.error("Google Login Error:", error);
-    alert(error.message);
-  }
-};
+    if (error) {
+      console.error("Google Login Error:", error);
+      alert(error.message);
+    }
+  };
 
   /* =======================================================
      GOOGLE REGISTER
   ======================================================= */
 
   const handleGoogleRegister = async () => {
-  const { error } = await supabase.auth.signInWithOAuth({
-    provider: "google",
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
 
-    options: {
-      redirectTo: `${window.location.origin}/dashboard`,
+      options: {
+        redirectTo: `${window.location.origin}/dashboard`,
 
-      queryParams: {
-        prompt: "select_account",
+        queryParams: {
+          prompt: "select_account",
+        },
       },
-    },
-  });
+    });
 
-  if (error) {
-    console.error("Google Register Error:", error);
-    alert(error.message);
-  }
-};
+    if (error) {
+      console.error("Google Register Error:", error);
+      alert(error.message);
+    }
+  };
+
+  /* =========================================================
+     KEMBALI KE HALAMAN LOGIN
+  ========================================================= */
+
+  const backToLogin = () => {
+    setMode("login");
+    navigate("/login");
+  };
 
   return (
     <div
@@ -577,7 +618,6 @@ const handleUpdatePasswordSubmit = async (e) => {
         "
       >
         <div className="w-full max-w-[500px]">
-
           {/* =================================================
               CARD
           ================================================= */}
@@ -594,7 +634,6 @@ const handleUpdatePasswordSubmit = async (e) => {
               sm:py-8
             "
           >
-
             {/* =================================================
                 LOGIN
             ================================================= */}
@@ -633,11 +672,7 @@ const handleUpdatePasswordSubmit = async (e) => {
 
                 {/* LOGIN FORM */}
 
-                <form
-                  onSubmit={handleLoginSubmit}
-                  className="space-y-4"
-                >
-
+                <form onSubmit={handleLoginSubmit} className="space-y-4">
                   {/* EMAIL */}
 
                   <div>
@@ -732,11 +767,7 @@ const handleUpdatePasswordSubmit = async (e) => {
                       <input
                         id="login-password"
                         name="password"
-                        type={
-                          showLoginPassword
-                            ? "text"
-                            : "password"
-                        }
+                        type={showLoginPassword ? "text" : "password"}
                         value={loginForm.password}
                         onChange={handleLoginChange}
                         placeholder="Masukkan kata sandi"
@@ -764,11 +795,7 @@ const handleUpdatePasswordSubmit = async (e) => {
 
                       <button
                         type="button"
-                        onClick={() =>
-                          setShowLoginPassword(
-                            (prev) => !prev
-                          )
-                        }
+                        onClick={() => setShowLoginPassword((prev) => !prev)}
                         className="
                           absolute
                           right-4
@@ -818,16 +845,13 @@ const handleUpdatePasswordSubmit = async (e) => {
                       <input
                         type="checkbox"
                         checked={ingatSaya}
-                        onChange={(e) =>
-                          setIngatSaya(e.target.checked)
-                        }
+                        onChange={(e) => setIngatSaya(e.target.checked)}
                         className="
                           h-3.5
                           w-3.5
                           accent-[#23652d]
                         "
                       />
-
                       Ingat saya
                     </label>
 
@@ -850,16 +874,16 @@ const handleUpdatePasswordSubmit = async (e) => {
                     </button>
                   </div>
 
-                  {/* CLOUDFLARE TURNSTILE CAPTCHA */}
+                  {/* GOOGLE reCAPTCHA v2 */}
 
                   <div className="flex justify-center pt-1">
-                    {turnstileSiteKey ? (
-                      <Turnstile
+                    {recaptchaSiteKey ? (
+                      <ReCAPTCHA
                         ref={captchaRef}
-                        siteKey={turnstileSiteKey}
-                        onSuccess={(token) => setCaptchaToken(token)}
-                        onExpire={() => setCaptchaToken("")}
-                        onError={() => setCaptchaToken("")}
+                        sitekey={recaptchaSiteKey}
+                        onChange={(token) => setCaptchaToken(token || "")}
+                        onExpired={() => setCaptchaToken("")}
+                        onErrored={() => setCaptchaToken("")}
                       />
                     ) : (
                       <p className="text-xs text-red-600">
@@ -872,6 +896,7 @@ const handleUpdatePasswordSubmit = async (e) => {
 
                   <button
                     type="submit"
+                    disabled={authLoading}
                     className="
                       mt-2
                       flex
@@ -888,9 +913,11 @@ const handleUpdatePasswordSubmit = async (e) => {
                       transition
                       hover:bg-[#1d5626]
                       active:scale-[0.99]
+                      disabled:cursor-not-allowed
+                      disabled:opacity-60
                     "
                   >
-                    Masuk
+                    {authLoading ? "Memverifikasi..." : "Masuk"}
                   </button>
                 </form>
 
@@ -899,9 +926,7 @@ const handleUpdatePasswordSubmit = async (e) => {
                 <div className="my-5 flex items-center gap-3">
                   <div className="h-px flex-1 bg-[#e6ebe6]" />
 
-                  <span className="text-[11px] text-[#9aa49d]">
-                    atau
-                  </span>
+                  <span className="text-[11px] text-[#9aa49d]">atau</span>
 
                   <div className="h-px flex-1 bg-[#e6ebe6]" />
                 </div>
@@ -933,9 +958,7 @@ const handleUpdatePasswordSubmit = async (e) => {
                 >
                   <GoogleLogo />
 
-                  <span>
-                    Lanjutkan dengan Google
-                  </span>
+                  <span>Lanjutkan dengan Google</span>
                 </button>
 
                 {/* REGISTER LINK */}
@@ -949,7 +972,6 @@ const handleUpdatePasswordSubmit = async (e) => {
                     "
                   >
                     Belum punya akun?{" "}
-
                     <button
                       type="button"
                       onClick={() => changeMode("register")}
@@ -972,7 +994,6 @@ const handleUpdatePasswordSubmit = async (e) => {
 
             {mode === "register" && (
               <>
-                
                 {/* HEADING */}
 
                 <div className="mb-6 text-center">
@@ -1005,11 +1026,7 @@ const handleUpdatePasswordSubmit = async (e) => {
 
                 {/* REGISTER FORM */}
 
-                <form
-                  onSubmit={handleRegisterSubmit}
-                  className="space-y-4"
-                >
-
+                <form onSubmit={handleRegisterSubmit} className="space-y-4">
                   {/* NAMA */}
 
                   <div>
@@ -1165,11 +1182,7 @@ const handleUpdatePasswordSubmit = async (e) => {
                       <input
                         id="register-password"
                         name="password"
-                        type={
-                          showRegisterPassword
-                            ? "text"
-                            : "password"
-                        }
+                        type={showRegisterPassword ? "text" : "password"}
                         value={registerForm.password}
                         onChange={handleRegisterChange}
                         placeholder="Minimal 8 karakter"
@@ -1198,9 +1211,7 @@ const handleUpdatePasswordSubmit = async (e) => {
                       <button
                         type="button"
                         onClick={() =>
-                          setShowRegisterPassword(
-                            (prev) => !prev
-                          )
+                          setShowRegisterPassword((prev) => !prev)
                         }
                         className="
                           absolute
@@ -1236,7 +1247,6 @@ const handleUpdatePasswordSubmit = async (e) => {
                       "
                     >
                       <Check size={13} />
-
                       Gunakan minimal 8 karakter
                     </div>
                   </div>
@@ -1274,14 +1284,8 @@ const handleUpdatePasswordSubmit = async (e) => {
                       <input
                         id="register-confirm-password"
                         name="konfirmasiPassword"
-                        type={
-                          showConfirmPassword
-                            ? "text"
-                            : "password"
-                        }
-                        value={
-                          registerForm.konfirmasiPassword
-                        }
+                        type={showConfirmPassword ? "text" : "password"}
+                        value={registerForm.konfirmasiPassword}
                         onChange={handleRegisterChange}
                         placeholder="Ulangi kata sandi"
                         autoComplete="new-password"
@@ -1308,11 +1312,7 @@ const handleUpdatePasswordSubmit = async (e) => {
 
                       <button
                         type="button"
-                        onClick={() =>
-                          setShowConfirmPassword(
-                            (prev) => !prev
-                          )
-                        }
+                        onClick={() => setShowConfirmPassword((prev) => !prev)}
                         className="
                           absolute
                           right-4
@@ -1337,16 +1337,16 @@ const handleUpdatePasswordSubmit = async (e) => {
                     </div>
                   </div>
 
-                  {/* CLOUDFLARE TURNSTILE CAPTCHA */}
+                  {/* GOOGLE reCAPTCHA v2 */}
 
                   <div className="flex justify-center pt-1">
-                    {turnstileSiteKey ? (
-                      <Turnstile
+                    {recaptchaSiteKey ? (
+                      <ReCAPTCHA
                         ref={captchaRef}
-                        siteKey={turnstileSiteKey}
-                        onSuccess={(token) => setCaptchaToken(token)}
-                        onExpire={() => setCaptchaToken("")}
-                        onError={() => setCaptchaToken("")}
+                        sitekey={recaptchaSiteKey}
+                        onChange={(token) => setCaptchaToken(token || "")}
+                        onExpired={() => setCaptchaToken("")}
+                        onErrored={() => setCaptchaToken("")}
                       />
                     ) : (
                       <p className="text-xs text-red-600">
@@ -1359,6 +1359,7 @@ const handleUpdatePasswordSubmit = async (e) => {
 
                   <button
                     type="submit"
+                    disabled={authLoading}
                     className="
                       mt-2
                       flex
@@ -1375,9 +1376,11 @@ const handleUpdatePasswordSubmit = async (e) => {
                       transition
                       hover:bg-[#1d5626]
                       active:scale-[0.99]
+                      disabled:cursor-not-allowed
+                      disabled:opacity-60
                     "
                   >
-                    Daftar Sekarang
+                    {authLoading ? "Memverifikasi..." : "Daftar Sekarang"}
                   </button>
                 </form>
 
@@ -1386,9 +1389,7 @@ const handleUpdatePasswordSubmit = async (e) => {
                 <div className="my-5 flex items-center gap-3">
                   <div className="h-px flex-1 bg-[#e6ebe6]" />
 
-                  <span className="text-[11px] text-[#9aa49d]">
-                    atau
-                  </span>
+                  <span className="text-[11px] text-[#9aa49d]">atau</span>
 
                   <div className="h-px flex-1 bg-[#e6ebe6]" />
                 </div>
@@ -1420,9 +1421,7 @@ const handleUpdatePasswordSubmit = async (e) => {
                 >
                   <GoogleLogo />
 
-                  <span>
-                    Daftar dengan Google
-                  </span>
+                  <span>Daftar dengan Google</span>
                 </button>
 
                 {/* LOGIN LINK */}
@@ -1436,7 +1435,6 @@ const handleUpdatePasswordSubmit = async (e) => {
                     "
                   >
                     Sudah punya akun?{" "}
-
                     <button
                       type="button"
                       onClick={() => changeMode("login")}
@@ -1471,13 +1469,23 @@ const handleUpdatePasswordSubmit = async (e) => {
                   </p>
                 </div>
 
-                <form onSubmit={handleForgotPasswordSubmit} className="space-y-4">
+                <form
+                  onSubmit={handleForgotPasswordSubmit}
+                  className="space-y-4"
+                >
                   <div>
-                    <label htmlFor="forgot-email" className="mb-1.5 block text-[13px] font-semibold text-[#34414c] sm:text-sm">
+                    <label
+                      htmlFor="forgot-email"
+                      className="mb-1.5 block text-[13px] font-semibold text-[#34414c] sm:text-sm"
+                    >
                       Email Aktif
                     </label>
                     <div className="relative">
-                      <Mail size={18} strokeWidth={1.8} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#7c8b91]" />
+                      <Mail
+                        size={18}
+                        strokeWidth={1.8}
+                        className="absolute left-4 top-1/2 -translate-y-1/2 text-[#7c8b91]"
+                      />
                       <input
                         id="forgot-email"
                         type="email"
@@ -1500,7 +1508,11 @@ const handleUpdatePasswordSubmit = async (e) => {
                   </button>
                 </form>
 
-                <button type="button" onClick={backToLogin} className="mt-6 flex w-full items-center justify-center gap-2 text-[13px] font-semibold text-[#23652d] hover:underline">
+                <button
+                  type="button"
+                  onClick={backToLogin}
+                  className="mt-6 flex w-full items-center justify-center gap-2 text-[13px] font-semibold text-[#23652d] hover:underline"
+                >
                   <ArrowLeft size={16} />
                   Kembali ke halaman masuk
                 </button>
@@ -1521,13 +1533,17 @@ const handleUpdatePasswordSubmit = async (e) => {
                     Verifikasi OTP
                   </h1>
                   <p className="mx-auto mt-2 max-w-[390px] text-[13px] leading-relaxed text-[#7c8b7c] sm:text-sm">
-                    Masukkan kode 6 digit yang dikirim ke <strong>{forgotEmail}</strong>.
+                    Masukkan kode 6 digit yang dikirim ke{" "}
+                    <strong>{forgotEmail}</strong>.
                   </p>
                 </div>
 
                 <form onSubmit={handleVerifyOtpSubmit} className="space-y-4">
                   <div>
-                    <label htmlFor="recovery-otp" className="mb-1.5 block text-[13px] font-semibold text-[#34414c] sm:text-sm">
+                    <label
+                      htmlFor="recovery-otp"
+                      className="mb-1.5 block text-[13px] font-semibold text-[#34414c] sm:text-sm"
+                    >
                       Kode OTP
                     </label>
                     <input
@@ -1537,7 +1553,9 @@ const handleUpdatePasswordSubmit = async (e) => {
                       autoComplete="one-time-code"
                       maxLength={6}
                       value={otp}
-                      onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                      onChange={(e) =>
+                        setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))
+                      }
                       placeholder="Masukkan 6 digit kode"
                       required
                       className="h-[52px] w-full rounded-[14px] border border-transparent bg-[#eaf4eb] px-4 text-center text-[20px] font-semibold tracking-[0.35em] text-[#26313b] outline-none transition placeholder:text-[13px] placeholder:font-normal placeholder:tracking-normal placeholder:text-[#89979d] focus:border-[#23652d] focus:bg-white focus:ring-2 focus:ring-[#23652d]/10"
@@ -1553,10 +1571,18 @@ const handleUpdatePasswordSubmit = async (e) => {
                   </button>
                 </form>
 
-                <button type="button" onClick={() => setMode("forgot")} className="mt-4 w-full text-center text-[12px] font-semibold text-[#23652d] hover:underline">
+                <button
+                  type="button"
+                  onClick={() => setMode("forgot")}
+                  className="mt-4 w-full text-center text-[12px] font-semibold text-[#23652d] hover:underline"
+                >
                   Kirim ulang OTP / Ganti email
                 </button>
-                <button type="button" onClick={backToLogin} className="mt-3 flex w-full items-center justify-center gap-2 text-[13px] font-semibold text-[#23652d] hover:underline">
+                <button
+                  type="button"
+                  onClick={backToLogin}
+                  className="mt-3 flex w-full items-center justify-center gap-2 text-[13px] font-semibold text-[#23652d] hover:underline"
+                >
                   <ArrowLeft size={16} />
                   Kembali ke halaman masuk
                 </button>
@@ -1581,13 +1607,22 @@ const handleUpdatePasswordSubmit = async (e) => {
                   </p>
                 </div>
 
-                <form onSubmit={handleUpdatePasswordSubmit} className="space-y-4">
+                <form
+                  onSubmit={handleUpdatePasswordSubmit}
+                  className="space-y-4"
+                >
                   <div>
-                    <label htmlFor="new-password" className="mb-1.5 block text-[13px] font-semibold text-[#34414c] sm:text-sm">
+                    <label
+                      htmlFor="new-password"
+                      className="mb-1.5 block text-[13px] font-semibold text-[#34414c] sm:text-sm"
+                    >
                       Kata Sandi Baru
                     </label>
                     <div className="relative">
-                      <LockKeyhole size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#7c8b91]" />
+                      <LockKeyhole
+                        size={18}
+                        className="absolute left-4 top-1/2 -translate-y-1/2 text-[#7c8b91]"
+                      />
                       <input
                         id="new-password"
                         type={showNewPassword ? "text" : "password"}
@@ -1598,18 +1633,37 @@ const handleUpdatePasswordSubmit = async (e) => {
                         required
                         className="h-[52px] w-full rounded-[14px] border border-transparent bg-[#eaf4eb] pl-11 pr-12 text-[14px] text-[#26313b] outline-none transition placeholder:text-[#89979d] focus:border-[#23652d] focus:bg-white focus:ring-2 focus:ring-[#23652d]/10"
                       />
-                      <button type="button" onClick={() => setShowNewPassword((prev) => !prev)} className="absolute right-4 top-1/2 -translate-y-1/2 text-[#7c8b91] hover:text-[#23652d]" aria-label={showNewPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}>
-                        {showNewPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                      <button
+                        type="button"
+                        onClick={() => setShowNewPassword((prev) => !prev)}
+                        className="absolute right-4 top-1/2 -translate-y-1/2 text-[#7c8b91] hover:text-[#23652d]"
+                        aria-label={
+                          showNewPassword
+                            ? "Sembunyikan kata sandi"
+                            : "Tampilkan kata sandi"
+                        }
+                      >
+                        {showNewPassword ? (
+                          <EyeOff size={18} />
+                        ) : (
+                          <Eye size={18} />
+                        )}
                       </button>
                     </div>
                   </div>
 
                   <div>
-                    <label htmlFor="confirm-new-password" className="mb-1.5 block text-[13px] font-semibold text-[#34414c] sm:text-sm">
+                    <label
+                      htmlFor="confirm-new-password"
+                      className="mb-1.5 block text-[13px] font-semibold text-[#34414c] sm:text-sm"
+                    >
                       Konfirmasi Kata Sandi Baru
                     </label>
                     <div className="relative">
-                      <LockKeyhole size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#7c8b91]" />
+                      <LockKeyhole
+                        size={18}
+                        className="absolute left-4 top-1/2 -translate-y-1/2 text-[#7c8b91]"
+                      />
                       <input
                         id="confirm-new-password"
                         type={showConfirmNewPassword ? "text" : "password"}
@@ -1620,8 +1674,23 @@ const handleUpdatePasswordSubmit = async (e) => {
                         required
                         className="h-[52px] w-full rounded-[14px] border border-transparent bg-[#eaf4eb] pl-11 pr-12 text-[14px] text-[#26313b] outline-none transition placeholder:text-[#89979d] focus:border-[#23652d] focus:bg-white focus:ring-2 focus:ring-[#23652d]/10"
                       />
-                      <button type="button" onClick={() => setShowConfirmNewPassword((prev) => !prev)} className="absolute right-4 top-1/2 -translate-y-1/2 text-[#7c8b91] hover:text-[#23652d]" aria-label={showConfirmNewPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}>
-                        {showConfirmNewPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setShowConfirmNewPassword((prev) => !prev)
+                        }
+                        className="absolute right-4 top-1/2 -translate-y-1/2 text-[#7c8b91] hover:text-[#23652d]"
+                        aria-label={
+                          showConfirmNewPassword
+                            ? "Sembunyikan kata sandi"
+                            : "Tampilkan kata sandi"
+                        }
+                      >
+                        {showConfirmNewPassword ? (
+                          <EyeOff size={18} />
+                        ) : (
+                          <Eye size={18} />
+                        )}
                       </button>
                     </div>
                   </div>

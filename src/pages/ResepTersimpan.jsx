@@ -12,7 +12,8 @@ import {
   ChevronUp,
   Utensils,
   Flame,
-  BookOpen
+  BookOpen,
+  Printer
 } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
 
@@ -80,6 +81,103 @@ function formatAngka(value) {
   return new Intl.NumberFormat("id-ID", {
     maximumFractionDigits: 1,
   }).format(Number.isFinite(angka) ? angka : 0);
+}
+
+function escapeHtml(value) {
+  return String(value ?? "-").replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[char]);
+}
+
+function cetakResep(item) {
+  const resep = item.data_resep || {};
+  const bahan = Array.isArray(resep.bahan) ? resep.bahan : [];
+  const langkah = Array.isArray(resep.langkah) ? resep.langkah : [];
+  const nutrisi = resep.nutrisi || {};
+  const jendelaCetak = window.open("", "_blank", "width=900,height=700");
+
+  if (!jendelaCetak) {
+    window.alert("Halaman cetak diblokir oleh browser. Izinkan pop-up untuk situs ini, lalu coba lagi.");
+    return;
+  }
+
+  const daftarBahan = bahan.length
+    ? bahan.map((bahanItem) => `
+        <li><span>${escapeHtml(bahanItem.nama)}</span><strong>${escapeHtml(bahanItem.jumlah)}</strong></li>
+      `).join("")
+    : "<li>Informasi bahan tidak tersedia.</li>";
+
+  const daftarLangkah = langkah.length
+    ? langkah.map((langkahItem) => `<li>${escapeHtml(langkahItem)}</li>`).join("")
+    : "<li>Informasi langkah memasak tidak tersedia.</li>";
+
+  const daftarNutrisi = [
+    ["Kalori", nutrisi.kalori, "kkal"],
+    ["Protein", nutrisi.protein, "g"],
+    ["Lemak", nutrisi.lemak, "g"],
+    ["Karbohidrat", nutrisi.karbohidrat, "g"],
+    ["Serat", nutrisi.serat, "g"],
+  ].filter(([, value]) => value !== undefined && value !== null && value !== "")
+    .map(([label, value, unit]) => `<div class="nutrisi-item"><span>${label}</span><strong>${escapeHtml(formatAngka(value))} ${unit}</strong></div>`)
+    .join("");
+
+  jendelaCetak.document.write(`<!doctype html>
+    <html lang="id">
+      <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>${escapeHtml(item.nama_resep)} - Dapur Cerdas</title>
+        <style>
+          * { box-sizing: border-box; }
+          body { margin: 0; padding: 36px; color: #243329; font-family: Arial, sans-serif; line-height: 1.55; }
+          .lembar { max-width: 760px; margin: 0 auto; }
+          .brand { color: #237447; font-size: 13px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase; }
+          h1 { margin: 8px 0; color: #164b30; font-size: 27px; }
+          .deskripsi { margin: 8px 0 20px; color: #59665e; }
+          .meta { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0 26px; }
+          .meta span { padding: 7px 12px; border: 1px solid #dce9df; border-radius: 8px; font-size: 13px; }
+          h2 { margin: 24px 0 10px; padding-bottom: 7px; border-bottom: 1px solid #dce9df; color: #195b38; font-size: 17px; }
+          ul, ol { padding-left: 22px; }
+          li { margin: 8px 0; }
+          .bahan li { display: flex; justify-content: space-between; gap: 20px; padding: 7px 0; border-bottom: 1px dashed #e3eae5; }
+          .nutrisi { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+          .nutrisi-item { display: flex; justify-content: space-between; gap: 12px; padding: 10px; border: 1px solid #e1ebe4; border-radius: 8px; font-size: 13px; }
+          .tips { margin-top: 16px; padding: 12px 14px; border-left: 3px solid #d69b31; background: #fff8e9; }
+          .footer { margin-top: 32px; padding-top: 12px; border-top: 1px solid #dce9df; color: #778078; font-size: 11px; text-align: center; }
+          @page { size: A4; margin: 15mm; }
+          @media print { body { padding: 0; } .lembar { max-width: none; } h2 { break-after: avoid; } li, .nutrisi-item { break-inside: avoid; } }
+          @media (max-width: 520px) { body { padding: 20px; } .nutrisi { grid-template-columns: 1fr; } }
+        </style>
+      </head>
+      <body>
+        <main class="lembar">
+          <div class="brand">Dapur Cerdas · Resep Masakan</div>
+          <h1>${escapeHtml(item.nama_resep)}</h1>
+          ${resep.deskripsi ? `<p class="deskripsi">${escapeHtml(resep.deskripsi)}</p>` : ""}
+          <div class="meta">
+            <span>⏱ Waktu: ${escapeHtml(formatAngka(resep.waktu_menit))} menit</span>
+            <span>♟ Porsi: ${escapeHtml(formatAngka(resep.porsi))}</span>
+            ${nutrisi.kalori != null ? `<span>Energi: ${escapeHtml(formatAngka(nutrisi.kalori))} kkal</span>` : ""}
+          </div>
+          <h2>Bahan-bahan</h2>
+          <ul class="bahan">${daftarBahan}</ul>
+          <h2>Langkah Memasak</h2>
+          <ol>${daftarLangkah}</ol>
+          ${daftarNutrisi ? `<h2>Perkiraan Nutrisi Seluruh Resep</h2><div class="nutrisi">${daftarNutrisi}</div>` : ""}
+          ${resep.tips ? `<div class="tips"><strong>Tips:</strong> ${escapeHtml(resep.tips)}</div>` : ""}
+          <div class="footer">Dicetak dari Dapur Cerdas · ${escapeHtml(new Date().toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" }))}</div>
+        </main>
+        <script>
+          window.onload = () => { window.focus(); window.print(); };
+          window.onafterprint = () => window.close();
+        </script>
+      </body>
+    </html>`);
+  jendelaCetak.document.close();
 }
 
 export default function ResepTersimpan() {
@@ -295,6 +393,15 @@ export default function ResepTersimpan() {
                         ) : (
                           <ChevronDown size={16} />
                         )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => cetakResep(item)}
+                        className="inline-flex items-center gap-2 rounded-xl border border-green-200 px-4 py-2.5 text-sm font-bold text-green-800 hover:bg-green-50"
+                      >
+                        <Printer size={16} />
+                        Cetak Resep
                       </button>
 
                       <button

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { supabase } from "../lib/supabaseClient";
+import { getMenu } from "../services/MenuService";
 import { CookingPot, Utensils } from "lucide-react";
 
 const kelompokMenu = [
@@ -48,14 +48,9 @@ export default function MenuSehat() {
       setErrorMenuDatabase("");
 
       try {
-        const { data, error } = await supabase
-          .from("menu")
-          .select("*")
-          .order("nama", { ascending: true });
+        const data = await getMenu();
 
-        if (error) throw error;
-
-        if (aktif) setMenuDatabase(data || []);
+        if (aktif) setMenuDatabase(data);
       } catch (error) {
         console.error("Gagal mengambil menu:", error);
 

@@ -11,7 +11,16 @@ import {
   ChevronRight,
   Loader2,
 } from "lucide-react";
-import { supabase } from "../lib/supabaseClient";
+import {
+  getCurrentUser,
+  getUserProfile,
+  onAuthStateChange,
+  updateProfilePhoto,
+  signOutUser,
+  updateDisplayName,
+  updateProfileName,
+  updatePassword,
+} from "../services/ProfilService";
 
 function Profil() {
   const navigate = useNavigate();
@@ -24,7 +33,7 @@ function Profil() {
   useEffect(() => {
     const getUser = async () => {
       try {
-        const { data, error } = await supabase.auth.getUser();
+        const { data, error } = await getCurrentUser();
         if (error) {
           console.error("Gagal mengambil data user:", error);
           return;
@@ -32,11 +41,7 @@ function Profil() {
         setUser(data.user);
 
         if (data.user?.id) {
-          const { data: profil, error: profilError } = await supabase
-            .from("users")
-            .select("id, nama, email, foto_profil")
-            .eq("id", data.user.id)
-            .maybeSingle();
+          const { data: profil, error: profilError } = await getUserProfile(data.user.id);
 
           if (profilError) {
             console.error("Gagal mengambil profil user:", profilError);
@@ -55,7 +60,7 @@ function Profil() {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = onAuthStateChange((_event, session) => {
       const authUser = session?.user ?? null;
       setUser(authUser);
 
@@ -75,6 +80,13 @@ function Profil() {
     "Pengguna";
   const email = profilUser?.email || user?.email || "-";
   const fotoProfil = profilUser?.foto_profil || null;
+
+  // Hanya akun dengan provider email yang dapat mengubah profil dan kata sandi.
+  const providers = user?.app_metadata?.providers || [];
+  const isEmailAccount =
+    providers.includes("email") ||
+    user?.app_metadata?.provider === "email" ||
+    user?.identities?.some((identity) => identity.provider === "email");
 
   const kompresFotoKeBase64 = (file) =>
     new Promise((resolve, reject) => {
@@ -143,13 +155,7 @@ function Profil() {
     try {
       const fotoBase64 = await kompresFotoKeBase64(file);
 
-      const { error } = await supabase
-        .from("users")
-        .update({
-          foto_profil: fotoBase64,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", user.id);
+      const { error } = await updateProfilePhoto(user.id, fotoBase64);
 
       if (error) throw error;
 
@@ -175,7 +181,7 @@ function Profil() {
     const yakin = window.confirm("Apakah kamu yakin ingin keluar?");
     if (!yakin) return;
 
-    const { error } = await supabase.auth.signOut();
+    const { error } = await signOutUser();
     if (error) {
       console.error("Gagal logout:", error);
       alert("Gagal keluar dari akun.");
@@ -194,9 +200,7 @@ function Profil() {
       return;
     }
 
-    const { data, error } = await supabase.auth.updateUser({
-      data: { ...user?.user_metadata, nama: namaBersih },
-    });
+    const { data, error } = await updateDisplayName(namaBersih, user?.user_metadata);
 
     if (error) {
       console.error("Gagal mengubah profil:", error);
@@ -204,13 +208,7 @@ function Profil() {
       return;
     }
 
-    const { error: profilError } = await supabase
-      .from("users")
-      .update({
-        nama: namaBersih,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", user.id);
+    const { error: profilError } = await updateProfileName(user.id, namaBersih);
 
     if (profilError) {
       console.error("Gagal memperbarui nama di tabel users:", profilError);
@@ -238,7 +236,7 @@ function Profil() {
       return;
     }
 
-    const { error } = await supabase.auth.updateUser({ password: kataSandi });
+    const { error } = await updatePassword(kataSandi);
     if (error) {
       console.error("Gagal mengganti kata sandi:", error);
       alert("Kata sandi gagal diperbarui. Silakan login ulang jika diminta.");
@@ -390,12 +388,14 @@ function Profil() {
               title="Ubah Profil"
               description="Ubah nama tampilan"
               onClick={handleUbahProfil}
+              disabled={!isEmailAccount}
             />
             <ProfileAction
               icon={<LockKeyhole size={18} />}
               title="Ganti Kata Sandi"
               description="Minimal 8 karakter"
               onClick={handleGantiKataSandi}
+              disabled={!isEmailAccount}
             />
           </div>
         </section>
@@ -445,28 +445,43 @@ function ProfileInfo({ icon, label, value }) {
   );
 }
 
-function ProfileAction({ icon, title, description, onClick }) {
+function ProfileAction({ icon, title, description, onClick, disabled = false }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="group flex min-h-[72px] w-full items-center gap-3 rounded-2xl border border-[#e4eee6] bg-white px-3.5 py-3 text-left shadow-[0_4px_14px_rgba(32,40,51,0.04)] transition duration-200 hover:-translate-y-0.5 hover:border-[#f3d9a4] hover:shadow-[0_10px_24px_rgba(231,155,40,0.15)] active:scale-[0.99] sm:min-h-[78px] sm:px-4"
+      disabled={disabled}
+      aria-disabled={disabled}
+      title={disabled ? "Fitur ini hanya tersedia untuk akun yang didaftarkan menggunakan email." : title}
+      className={`group flex min-h-[72px] w-full items-center gap-3 rounded-2xl border px-3.5 py-3 text-left shadow-[0_4px_14px_rgba(32,40,51,0.04)] transition duration-200 sm:min-h-[78px] sm:px-4 ${
+        disabled
+          ? "cursor-not-allowed border-slate-200 bg-slate-100 opacity-50"
+          : "border-[#e4eee6] bg-white hover:-translate-y-0.5 hover:border-[#f3d9a4] hover:shadow-[0_10px_24px_rgba(231,155,40,0.15)] active:scale-[0.99]"
+      }`}
     >
-      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#fff4dd] to-[#ffe4a8] text-[#c87800] shadow-sm transition group-hover:scale-105 sm:h-11 sm:w-11">
+      <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl shadow-sm sm:h-11 sm:w-11 ${
+        disabled
+          ? "bg-slate-200 text-slate-400"
+          : "bg-gradient-to-br from-[#fff4dd] to-[#ffe4a8] text-[#c87800] transition group-hover:scale-105"
+      }`}>
         {icon}
       </div>
       <div className="min-w-0 flex-1">
-        <p className="text-sm font-extrabold tracking-tight text-[#202833]">
+        <p className={`text-sm font-extrabold tracking-tight ${disabled ? "text-slate-400" : "text-[#202833]"}`}>
           {title}
         </p>
-        <p className="mt-0.5 truncate text-[11px] font-medium text-slate-400 sm:text-xs">
+        <p className={`mt-0.5 truncate text-[11px] font-medium sm:text-xs ${disabled ? "text-slate-400" : "text-slate-400"}`}>
           {description}
         </p>
       </div>
-      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-50 text-slate-400 transition group-hover:bg-[#f79500] group-hover:text-white">
+      <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
+        disabled
+          ? "bg-slate-200 text-slate-400"
+          : "bg-slate-50 text-slate-400 transition group-hover:bg-[#f79500] group-hover:text-white"
+      }`}>
         <ChevronRight
           size={16}
-          className="transition group-hover:translate-x-0.5"
+          className={disabled ? "" : "transition group-hover:translate-x-0.5"}
         />
       </div>
     </button>

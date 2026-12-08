@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { supabase } from "../lib/supabaseClient";
+import { getNotifikasi } from "../services/NotifikasiService";
 
 import {
   ArrowLeft,
@@ -11,57 +11,6 @@ import {
   ChevronRight,
   Utensils,
 } from "lucide-react";
-
-/* =========================================================
-   HELPER GAMBAR
-========================================================= */
-
-function getImageUrl(imagePath) {
-  if (!imagePath) {
-    return "https://placehold.co/300x300?text=No+Image";
-  }
-
-  if (
-    imagePath.startsWith("http://") ||
-    imagePath.startsWith("https://")
-  ) {
-    return imagePath;
-  }
-
-  if (imagePath.startsWith("/")) {
-    return imagePath;
-  }
-
-  if (imagePath.startsWith("image/")) {
-    return `/${imagePath}`;
-  }
-
-  if (imagePath.startsWith("ingredients/")) {
-    return `/${imagePath}`;
-  }
-
-  return imagePath;
-}
-
-/* =========================================================
-   FORMAT JUMLAH
-========================================================= */
-
-function formatJumlah(jumlah, satuan) {
-  const angka = Number(jumlah);
-
-  if (Number.isNaN(angka)) {
-    return `${jumlah} ${satuan || ""}`.trim();
-  }
-
-  const jumlahFormatted = Number.isInteger(angka)
-    ? angka
-    : angka.toLocaleString("id-ID", {
-        maximumFractionDigits: 2,
-      });
-
-  return `${jumlahFormatted} ${satuan || ""}`.trim();
-}
 
 /* =========================================================
    FORMAT WAKTU RELATIF
@@ -119,62 +68,6 @@ function formatWaktu(tanggal) {
     month: "short",
     year: "numeric",
   });
-}
-
-/* =========================================================
-   HITUNG SELISIH HARI KADALUARSA
-========================================================= */
-
-function hitungHariKedaluwarsa(tanggalKadaluarsa) {
-  if (!tanggalKadaluarsa) {
-    return null;
-  }
-
-  const hariIni = new Date();
-  hariIni.setHours(0, 0, 0, 0);
-
-  const tanggalExp = new Date(
-    `${tanggalKadaluarsa}T00:00:00`
-  );
-
-  if (Number.isNaN(tanggalExp.getTime())) {
-    return null;
-  }
-
-  return Math.ceil(
-    (tanggalExp.getTime() - hariIni.getTime()) /
-      (1000 * 60 * 60 * 24)
-  );
-}
-
-/* =========================================================
-   BUAT PESAN KEDALUWARSA
-========================================================= */
-
-function getPesanKedaluwarsa(
-  tanggalKadaluarsa
-) {
-  const selisih = hitungHariKedaluwarsa(
-    tanggalKadaluarsa
-  );
-
-  if (selisih === null) {
-    return "Periksa tanggal kedaluwarsa bahan.";
-  }
-
-  if (selisih < 0) {
-    return "Bahan ini sudah melewati tanggal kedaluwarsa.";
-  }
-
-  if (selisih === 0) {
-    return "Bahan ini kedaluwarsa hari ini.";
-  }
-
-  if (selisih === 1) {
-    return "Bahan ini akan kedaluwarsa besok.";
-  }
-
-  return `Bahan ini akan kedaluwarsa dalam ${selisih} hari.`;
 }
 
 /* =========================================================
@@ -241,262 +134,41 @@ function Notifikasi() {
   const [error, setError] = useState("");
 
   /* =======================================================
-     AMBIL DATA STOK
+     AMBIL DATA NOTIFIKASI MELALUI SERVICE
   ======================================================= */
 
   useEffect(() => {
+    let aktif = true;
+
     const ambilNotifikasi = async () => {
       try {
         setLoading(true);
         setError("");
 
-        /* =================================================
-           USER LOGIN
-        ================================================= */
+        const data = await getNotifikasi();
 
-        const {
-          data: { user },
-          error: userError,
-        } = await supabase.auth.getUser();
-
-        if (userError) {
-          throw userError;
+        if (aktif) {
+          setNotifikasi(data);
         }
-
-        if (!user) {
-          setNotifikasi([]);
-          return;
-        }
-
-        /* =================================================
-           AMBIL STOK USER
-        ================================================= */
-
-        const {
-          data: stokData,
-          error: stokError,
-        } = await supabase
-          .from("stok")
-          .select(
-            `
-              id,
-              user_id,
-              bahan_pangan_id,
-              jumlah,
-              satuan,
-              tanggal_masuk,
-              tanggal_kadaluarsa,
-              created_at,
-              status
-            `
-          )
-          .eq("user_id", user.id)
-          .order("created_at", {
-            ascending: false,
-          });
-
-        if (stokError) {
-          throw stokError;
-        }
-
-        if (!stokData || stokData.length === 0) {
-          setNotifikasi([]);
-          return;
-        }
-
-        /* =================================================
-           AMBIL MASTER BAHAN
-        ================================================= */
-
-        const bahanIds = [
-          ...new Set(
-            stokData
-              .map(
-                (item) =>
-                  item.bahan_pangan_id
-              )
-              .filter(Boolean)
-          ),
-        ];
-
-        let ingredientsData = [];
-
-        if (bahanIds.length > 0) {
-          const {
-            data,
-            error: ingredientsError,
-          } = await supabase
-            .from("ingredients_master")
-            .select(
-              `
-                id,
-                name,
-                image_path
-              `
-            )
-            .in("id", bahanIds);
-
-          if (ingredientsError) {
-            throw ingredientsError;
-          }
-
-          ingredientsData = data || [];
-        }
-
-        /* =================================================
-           BUAT AKTIVITAS / NOTIFIKASI
-        ================================================= */
-
-        const aktivitas = [];
-
-        stokData.forEach((stok) => {
-          const bahanMaster =
-            ingredientsData.find(
-              (item) =>
-                item.id ===
-                stok.bahan_pangan_id
-            );
-
-          const nama =
-            bahanMaster?.name ||
-            "Bahan Tidak Diketahui";
-
-          const image = getImageUrl(
-            bahanMaster?.image_path
-          );
-
-          const jumlah = formatJumlah(
-            stok.jumlah,
-            stok.satuan
-          );
-
-          /* =============================================
-             1. STOK BARU
-          ============================================= */
-
-          aktivitas.push({
-            id: `stok-${stok.id}`,
-            tipe: "stok_baru",
-            judul: "Stok Baru Ditambahkan",
-            nama,
-            pesan: `${nama} berhasil ditambahkan ke stok kulkas.`,
-            jumlah,
-            image,
-            waktu: stok.created_at,
-            timestamp: new Date(
-              stok.created_at
-            ).getTime(),
-          });
-
-          /* =============================================
-             2. KEDALUWARSA
-          ============================================= */
-
-          const selisihHari =
-            hitungHariKedaluwarsa(
-              stok.tanggal_kadaluarsa
-            );
-
-          const sudahKedaluwarsa =
-            stok.status === "kedaluwarsa" ||
-            (selisihHari !== null && selisihHari < 0);
-
-          if (
-            sudahKedaluwarsa ||
-            (selisihHari !== null && selisihHari >= 0 && selisihHari <= 3)
-          ) {
-            aktivitas.push({
-              // ID stabil berdasarkan baris stok, sehingga satu baris
-              // hanya menghasilkan satu notifikasi pada halaman.
-              id: `exp-${stok.id}`,
-              tipe: "kedaluwarsa",
-              judul: sudahKedaluwarsa
-                ? "Bahan Dikeluarkan dari Stok Aktif"
-                : "Pengingat Kedaluwarsa",
-              nama,
-              pesan: sudahKedaluwarsa
-                ? `${nama} (${jumlah}) sudah kedaluwarsa pada ${stok.tanggal_kadaluarsa} dan dipindahkan ke Riwayat Bahan.`
-                : getPesanKedaluwarsa(stok.tanggal_kadaluarsa),
-              jumlah,
-              image,
-              waktu: stok.tanggal_kadaluarsa,
-              timestamp: new Date(
-                `${stok.tanggal_kadaluarsa}T00:00:00`
-              ).getTime(),
-              tanggalKadaluarsa: stok.tanggal_kadaluarsa,
-            });
-          }
-
-          /* =============================================
-             3. PENGINGAT STOK LAMA
-          ============================================= */
-
-          if (!sudahKedaluwarsa && stok.tanggal_masuk) {
-            const tanggalMasuk = new Date(
-              `${stok.tanggal_masuk}T00:00:00`
-            );
-
-            const hariIni = new Date();
-
-            const umurStok = Math.floor(
-              (hariIni.getTime() -
-                tanggalMasuk.getTime()) /
-                (1000 * 60 * 60 * 24)
-            );
-
-            /*
-             * Jika sudah tersimpan minimal 5 hari,
-             * buat pengingat.
-             */
-            if (umurStok >= 5) {
-              aktivitas.push({
-                id: `lama-${stok.id}`,
-                tipe: "pengingat",
-                judul: "Pengingat Stok",
-                nama,
-                pesan: `${nama} sudah tersimpan selama ${umurStok} hari. Pertimbangkan untuk mengolahnya.`,
-                jumlah,
-                image,
-                waktu: stok.tanggal_masuk,
-                timestamp: tanggalMasuk.getTime(),
-              });
-            }
-          }
-        });
-
-        /* =================================================
-           URUTKAN DARI YANG TERBARU
-        ================================================= */
-
-        aktivitas.sort(
-          (a, b) =>
-            b.timestamp - a.timestamp
-        );
-
-        /*
-         * Batasi agar halaman tidak terlalu panjang.
-         */
-        setNotifikasi(
-          aktivitas.slice(0, 20)
-        );
       } catch (error) {
-        console.error(
-          "Gagal mengambil notifikasi:",
-          error
-        );
+        console.error("Gagal mengambil notifikasi:", error);
 
-        setError(
-          error?.message ||
-            "Gagal mengambil data notifikasi."
-        );
-
-        setNotifikasi([]);
+        if (aktif) {
+          setError(
+            error?.message || "Gagal mengambil data notifikasi."
+          );
+          setNotifikasi([]);
+        }
       } finally {
-        setLoading(false);
+        if (aktif) setLoading(false);
       }
     };
 
     ambilNotifikasi();
+
+    return () => {
+      aktif = false;
+    };
   }, []);
 
   /* =======================================================

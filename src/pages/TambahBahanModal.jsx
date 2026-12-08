@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { supabase } from "../lib/supabaseClient";
+import { getDataBahan } from "../services/BahanService";
+import { tambahStok } from "../services/StokService";
 
 import {
   ArrowLeft,
@@ -16,65 +17,6 @@ import {
   Milk,
   Loader2,
 } from "lucide-react";
-
-// ======================================================
-// HELPER GAMBAR
-// ======================================================
-
-
-const getImageUrl = (imagePath) => {
-  if (!imagePath) {
-    return "https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=300&q=80";
-  }
-
-  let path = String(imagePath).trim();
-
-  if (!path) {
-    return "https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=300&q=80";
-  }
-
-  // Normalisasi garis miring
-  path = path.replace(/\\/g, "/");
-
-  // Jika sudah berupa URL
-  if (/^https?:\/\//i.test(path)) {
-    return path;
-  }
-
-  // Hilangkan ./ dan slash awal
-  path = path.replace(/^\.\//, "").replace(/^\/+/, "");
-
-  // Hilangkan prefix public/
-  if (path.startsWith("public/")) {
-    path = path.slice("public/".length);
-  }
-
-  // Jika path sudah image/ingredients/...
-  if (path.startsWith("image/ingredients/")) {
-    return `/${path}`;
-  }
-
-  // Jika path berupa ingredients/...
-  if (path.startsWith("ingredients/")) {
-    return `/image/${path}`;
-  }
-
-  // Jika hanya nama file, misalnya 13-buncis.jpg
-  if (!path.includes("/")) {
-    return `/image/ingredients/${path}`;
-  }
-
-  // Jika path memiliki folder ingredients di dalamnya
-  const index = path.indexOf("ingredients/");
-
-  if (index !== -1) {
-    return `/image/${path.slice(index)}`;
-  }
-
-  // Path public lainnya
-  return `/${path}`;
-};
-
 
 // ======================================================
 // ICON KATEGORI
@@ -218,179 +160,48 @@ export default function TambahBahanModal() {
   // ====================================================
 
   useEffect(() => {
+    let masihAktif = true;
+
     const fetchData = async () => {
       try {
         setLoading(true);
         setError("");
 
-        // ==================================================
-        // AMBIL KATEGORI
-        // ==================================================
+        const { bahanData: bahanMapped, kategoriData: kategori } =
+          await getDataBahan();
 
-        const {
-          data: kategori,
-          error: kategoriError,
-        } = await supabase
-          .from("ingredient_categories")
-          .select("id, name")
-          .order("id", {
-            ascending: true,
-          });
-
-        if (kategoriError) {
-          throw kategoriError;
-        }
-
-        // ==================================================
-        // AMBIL INGREDIENT MASTER
-        // ==================================================
-
-        const {
-          data: ingredients,
-          error: ingredientsError,
-        } = await supabase
-          .from("ingredients_master")
-          .select(`
-            id,
-            category_id,
-            name,
-            default_unit,
-            image_path,
-            calories_per_100g,
-            protein_g,
-            fat_g,
-            carbs_g,
-            iron_mg,
-            zinc_mg,
-            vitamin_a_mcg,
-            vitamin_c_mg
-          `)
-          .order("name", {
-            ascending: true,
-          });
-
-        if (ingredientsError) {
-          throw ingredientsError;
-        }
-
-        // ==================================================
-        // BUAT MAP KATEGORI
-        // ==================================================
-
-        const kategoriMap = new Map(
-          (kategori || []).map((item) => [
-            item.id,
-            item.name,
-          ])
-        );
-
-        // ==================================================
-        // UBAH DATA DATABASE KE FORMAT UI
-        // ==================================================
-
-        const bahanMapped = (
-          ingredients || []
-        ).map((item) => {
-          const namaKategori =
-            kategoriMap.get(item.category_id) ||
-            "Lainnya";
-
-          return {
-            id: item.id,
-
-            nama: item.name,
-
-            kategori: namaKategori,
-
-            categoryId: item.category_id,
-
-            defaultUnit:
-              item.default_unit || "gram",
-
-            image: getImageUrl(item.image_path),
-
-            imagePath: item.image_path,
-
-            deskripsi:
-              `Informasi nutrisi ${item.name} per 100 gram.`,
-
-            nutrisi: {
-              kalori:
-                item.calories_per_100g !== null &&
-                item.calories_per_100g !== undefined
-                  ? `${item.calories_per_100g} kkal`
-                  : "-",
-
-              protein:
-                item.protein_g !== null &&
-                item.protein_g !== undefined
-                  ? `${item.protein_g} g`
-                  : "-",
-
-              lemak:
-                item.fat_g !== null &&
-                item.fat_g !== undefined
-                  ? `${item.fat_g} g`
-                  : "-",
-
-              karbohidrat:
-                item.carbs_g !== null &&
-                item.carbs_g !== undefined
-                  ? `${item.carbs_g} g`
-                  : "-",
-
-              // Belum ada kolom serat pada query
-              serat: "-",
-            },
-
-            nutrisiRaw: {
-              kalori: item.calories_per_100g,
-              protein: item.protein_g,
-              lemak: item.fat_g,
-              karbohidrat: item.carbs_g,
-              zatBesi: item.iron_mg,
-              zinc: item.zinc_mg,
-              vitaminA: item.vitamin_a_mcg,
-              vitaminC: item.vitamin_c_mg,
-            },
-          };
-        });
+        if (!masihAktif) return;
 
         setBahanData(bahanMapped);
-
-        // ==================================================
-        // BUAT FILTER KATEGORI DARI DATABASE
-        // ==================================================
 
         const kategoriMapped = [
           {
             nama: "Semua",
             icon: Leaf,
           },
-
-          ...(kategori || []).map((item) => ({
+          ...kategori.map((item) => ({
             nama: item.name,
             icon: getCategoryIcon(item.name),
           })),
         ];
 
         setKategoriData(kategoriMapped);
-
       } catch (err) {
-        console.error(
-          "Gagal mengambil data bahan:",
-          err
-        );
+        console.error("Gagal mengambil data bahan:", err);
 
-        setError(
-          "Data bahan gagal dimuat dari database."
-        );
+        if (masihAktif) {
+          setError(err?.message || "Data bahan gagal dimuat dari database.");
+        }
       } finally {
-        setLoading(false);
+        if (masihAktif) setLoading(false);
       }
     };
 
     fetchData();
+
+    return () => {
+      masihAktif = false;
+    };
   }, []);
 
   // ====================================================
@@ -465,30 +276,21 @@ export default function TambahBahanModal() {
   const handleSimpan = async (e) => {
     e.preventDefault();
 
-    // Pastikan bahan sudah dipilih
     if (!bahanTerpilih) {
-      setError(
-        "Silakan pilih bahan terlebih dahulu."
-      );
+      setError("Silakan pilih bahan terlebih dahulu.");
       return;
     }
 
-    // Pastikan jumlah valid
     if (!jumlah || Number(jumlah) <= 0) {
-      setError(
-        "Jumlah bahan harus lebih dari 0."
-      );
+      setError("Jumlah bahan harus lebih dari 0.");
       return;
     }
 
-    // Tanggal masuk default hari ini, kedaluwarsa otomatis diestimasi
     const masukFinal = tanggalMasuk || hariIni();
     const kedaluwarsaFinal = hitungKedaluwarsa();
 
     if (kedaluwarsaFinal < masukFinal) {
-      setError(
-        "Tanggal kedaluwarsa tidak boleh sebelum tanggal masuk."
-      );
+      setError("Tanggal kedaluwarsa tidak boleh sebelum tanggal masuk.");
       return;
     }
 
@@ -496,132 +298,18 @@ export default function TambahBahanModal() {
       setSaving(true);
       setError("");
 
-      // ==================================================
-      // AMBIL USER YANG SEDANG LOGIN
-      // ==================================================
-
-const {
-  data: { user },
-  error: userError,
-} = await supabase.auth.getUser();
-
-if (userError) {
-  console.error("ERROR AUTH:", userError);
-  throw userError;
-}
-
-if (!user) {
-  setError("Silakan login terlebih dahulu.");
-  return;
-}
-
-console.log("ID user login:", user.id);
-
-// DEBUG AUTH DAN KONEKSI SUPABASE
-console.log("ID AUTH:", user.id);
-console.log(
-  "SUPABASE URL:",
-  import.meta.env.VITE_SUPABASE_URL
-);
-
-// CEK USER DI public.users
-const {
-  data: userRows,
-  error: profileError,
-} = await supabase
-  .from("users")
-  .select("id, email")
-  .eq("id", user.id);
-
-console.log("ID user login:", user.id);
-console.log("HASIL QUERY USERS:", userRows);
-console.log("ERROR QUERY USERS:", profileError);
-
-if (profileError) {
-  setError("Gagal membaca profil: " + profileError.message);
-  return;
-}
-
-if (!userRows || userRows.length === 0) {
-  setError("Profil tidak terbaca. Periksa RLS atau koneksi Supabase.");
-  return;
-}
-// LANJUTKAN KODE dataStok DAN INSERT DI BAWAH SINI
-      // Tanggal sudah dalam format YYYY-MM-DD (siap untuk database)
-      const tanggalMasukDB = masukFinal;
-      const tanggalKadaluarsaDB = kedaluwarsaFinal;
-
-      // ==================================================
-      // DATA YANG AKAN DISIMPAN
-      // ==================================================
-
-      const dataStok = {
-        user_id: user.id,
-
-        // FK ke ingredients_master.id
-        bahan_pangan_id:
-          bahanTerpilih.id,
-
+      await tambahStok({
+        bahan_pangan_id: bahanTerpilih.id,
         jumlah: Number(jumlah),
+        satuan,
+        tanggal_masuk: masukFinal,
+        tanggal_kadaluarsa: kedaluwarsaFinal,
+      });
 
-        satuan: satuan,
-
-        tanggal_masuk:
-          tanggalMasukDB,
-
-        tanggal_kadaluarsa:
-          tanggalKadaluarsaDB,
-      };
-
-      console.log(
-        "Data yang akan disimpan ke stok:",
-        dataStok
-      );
-
-      // ==================================================
-      // INSERT KE TABEL STOK
-      // ==================================================
-
-      const {
-        data,
-        error: insertError,
-      } = await supabase
-        .from("stok")
-        .insert(dataStok)
-        .select()
-        .single();
-
-      if (insertError) {
-        console.error(
-          "Supabase INSERT ERROR:",
-          insertError
-        );
-
-        throw insertError;
-      }
-
-      // ==================================================
-      // BERHASIL
-      // ==================================================
-
-      console.log(
-        "Stok berhasil disimpan:",
-        data
-      );
-
-      // Kembali ke halaman stok
       navigate("/stok");
-
     } catch (err) {
-      console.error(
-        "Gagal menyimpan stok:",
-        err
-      );
-
-      setError(
-        err?.message ||
-        "Gagal menyimpan bahan ke stok."
-      );
+      console.error("Gagal menyimpan stok:", err);
+      setError(err?.message || "Gagal menyimpan bahan ke stok.");
     } finally {
       setSaving(false);
     }
@@ -664,17 +352,17 @@ if (!userRows || userRows.length === 0) {
   // ====================================================
 
   return (
-    <div className="min-h-screen bg-[#f5f9f5] font-jakarta text-[#24313d]">
+    <div className="h-dvh overflow-hidden bg-[#f5f9f5] font-jakarta text-[#24313d]">
 
-      {/* CONTAINER DIBUAT LEBIH KECIL */}
+      {/* CONTAINER MENGIKUTI TINGGI LAYAR */}
 
-      <div className="mx-auto min-h-screen w-full max-w-[460px] bg-[#f5f9f5]">
+      <div className="mx-auto flex h-full w-full max-w-[460px] flex-col overflow-hidden bg-[#f5f9f5]">
 
         {/* ==================================================
             HEADER
         ================================================== */}
 
-        <header className="sticky top-0 z-30 flex h-[58px] items-center gap-2.5 border-b border-[#e6eee8] bg-[#f5f9f5]/95 px-3.5 backdrop-blur sm:h-[62px] sm:px-4">
+        <header className="relative z-30 flex h-[58px] shrink-0 items-center gap-2.5 border-b border-[#e6eee8] bg-[#f5f9f5]/95 px-3.5 backdrop-blur sm:h-[62px] sm:px-4">
 
           <button
             type="button"
@@ -705,7 +393,7 @@ if (!userRows || userRows.length === 0) {
         ================================================== */}
 
         {error && (
-          <div className="mx-3.5 mt-3 rounded-[11px] border border-red-100 bg-red-50 px-3 py-2.5 text-xs text-red-600 sm:mx-4">
+          <div className="mx-3.5 mt-2 shrink-0 rounded-[11px] border border-red-100 bg-red-50 px-3 py-2 text-xs text-red-600 sm:mx-4">
             {error}
           </div>
         )}
@@ -715,7 +403,7 @@ if (!userRows || userRows.length === 0) {
         ================================================== */}
 
         {step === 1 && (
-          <main className="px-3.5 pb-7 pt-3 sm:px-4 sm:pt-3.5">
+          <main className="flex min-h-0 flex-1 flex-col overflow-hidden px-3.5 pb-2 pt-3 sm:px-4 sm:pt-3.5">
 
             {/* SEARCH */}
 
@@ -818,7 +506,8 @@ if (!userRows || userRows.length === 0) {
                 LIST BAHAN
             ================================================== */}
 
-            <div className="mt-2.5 overflow-hidden rounded-[15px] border border-[#e3ebef] bg-white shadow-[0_1px_5px_rgba(30,50,40,0.03)]">
+            <div className="mt-2.5 min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-[15px] border border-[#e3ebef] bg-white p-2 shadow-[0_1px_5px_rgba(30,50,40,0.03)]">
+              <div className="grid grid-cols-2 gap-2">
 
               {bahanFiltered.length > 0 ? (
 
@@ -837,23 +526,13 @@ if (!userRows || userRows.length === 0) {
                           pilihBahan(item)
                         }
                         className={`
-                          flex w-full items-center
-                          gap-2.5
-                          px-2.5
-                          py-2
-                          text-left
+                          relative flex min-h-[76px] w-full min-w-0 items-center
+                          gap-2 rounded-xl border p-2 text-left
                           transition
-                          sm:px-3
-                          ${
-                            index !==
-                            bahanFiltered.length - 1
-                              ? "border-b border-[#edf1f3]"
-                              : ""
-                          }
                           ${
                             aktif
-                              ? "bg-[#effaf5]"
-                              : "bg-white hover:bg-[#fafcfb]"
+                              ? "border-[#159b68] bg-[#effaf5] shadow-sm"
+                              : "border-[#edf1f3] bg-white hover:border-[#cfe5d8] hover:bg-[#fafcfb]"
                           }
                         `}
                       >
@@ -866,9 +545,8 @@ if (!userRows || userRows.length === 0) {
                           className="
                             h-10 w-10
                             shrink-0
-                            rounded-[10px]
+                            rounded-lg
                             object-cover
-                            sm:h-11 sm:w-11
                           "
                           onError={(e) => {
                             e.currentTarget.src =
@@ -880,11 +558,11 @@ if (!userRows || userRows.length === 0) {
 
                         <div className="min-w-0 flex-1">
 
-                          <p className="truncate text-sm font-bold leading-tight text-[#273746] sm:text-base">
+                          <p className="line-clamp-2 text-xs font-bold leading-snug text-[#273746] sm:text-sm">
                             {item.nama}
                           </p>
 
-                          <p className="mt-0.5 text-xs leading-tight text-[#8293a0] sm:text-sm">
+                          <p className="mt-0.5 truncate text-[10px] leading-tight text-[#8293a0] sm:text-xs">
                             {item.kategori}
                           </p>
 
@@ -938,6 +616,7 @@ if (!userRows || userRows.length === 0) {
 
               )}
 
+              </div>
             </div>
 
             {/* ==================================================
@@ -949,9 +628,10 @@ if (!userRows || userRows.length === 0) {
               onClick={handleLanjut}
               disabled={!bahanTerpilih}
               className={`
-                mt-3
+                mt-2
                 h-10
                 w-full
+                shrink-0
                 rounded-[11px]
                 text-xs
                 font-bold
@@ -976,7 +656,7 @@ if (!userRows || userRows.length === 0) {
 
         {step === 2 &&
           bahanTerpilih && (
-            <main className="px-3.5 pb-7 pt-3 sm:px-4 sm:pt-3.5">
+            <main className="min-h-0 flex-1 overflow-y-auto px-3.5 pb-7 pt-3 sm:px-4 sm:pt-3.5">
 
               {/* ==================================================
                   INFORMASI BAHAN

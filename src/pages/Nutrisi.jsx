@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { supabase } from "../lib/supabaseClient";
+import {
+  getCurrentUser,
+  getMaternalProfile,
+  getPregnancies,
+  getChildrenProfiles,
+  getPregnancyById,
+  getFoodLogs,
+  onAuthStateChange,
+} from "../services/NutrisiService";
 import {
   ArrowLeft,
   Bell,
@@ -307,10 +315,7 @@ function Nutrisi() {
    * 3. Tidak ada keduanya -> tampilkan petunjuk membuat profil.
    */
   const muatProfil = useCallback(async () => {
-    const { data: authData, error: authError } =
-      await supabase.auth.getUser();
-    if (authError) throw authError;
-    const pengguna = authData?.user;
+    const pengguna = await getCurrentUser();
     if (!pengguna) {
       setUser(null);
       setProfilIbu(null);
@@ -325,37 +330,13 @@ function Nutrisi() {
     }
     setUser(pengguna);
     // Profil ibu boleh belum tersedia.
-    const { data: ibu, error: ibuError } = await supabase
-      .from("maternal_profiles")
-      .select("id, user_id, nama_ibu")
-      .eq("user_id", pengguna.id)
-      .maybeSingle();
-    if (ibuError) throw ibuError;
+    const ibu = await getMaternalProfile(pengguna.id);
     setProfilIbu(ibu || null);
     // Ambil riwayat kehamilan milik ibu.
-    let daftarKehamilan = [];
-    if (ibu?.id) {
-      const { data, error: pregnancyError } = await supabase
-        .from("pregnancies")
-        .select(
-          "id, mother_id, hpht, hpl, tanggal_persalinan, status, created_at"
-        )
-        .eq("mother_id", ibu.id)
-        .order("created_at", { ascending: false });
-      if (pregnancyError) throw pregnancyError;
-      daftarKehamilan = data || [];
-    }
+    const daftarKehamilan = await getPregnancies(ibu?.id);
     setDaftarKehamilan(daftarKehamilan);
     // Ambil profil anak.
-    const { data: profiles, error: profileError } = await supabase
-      .from("children_profiles")
-      .select(
-        "id, user_id, nama, jenis_kelamin, tanggal_lahir, hpht, hpl, pregnancy_id, created_at"
-      )
-      .eq("user_id", pengguna.id)
-      .order("created_at", { ascending: true });
-    if (profileError) throw profileError;
-    const profilAnak = profiles || [];
+    const profilAnak = await getChildrenProfiles(pengguna.id);
     setDaftarAnak(profilAnak);
     // Pilih kehamilan tersimpan bila masih tersedia; jika tidak, prioritaskan
     // kehamilan aktif lalu riwayat terbaru. Semua kehamilan tetap dapat dipilih.
@@ -420,13 +401,7 @@ function Nutrisi() {
     // Ambil kehamilan yang terkait dengan anak untuk catatan nutrisi ibu.
     let pregnancyTerkait = null;
     if (anakTerpilih.pregnancy_id) {
-      const { data: pregnancy, error: pregnancyError } = await supabase
-        .from("pregnancies")
-        .select("id, hpht, hpl, tanggal_persalinan, status")
-        .eq("id", anakTerpilih.pregnancy_id)
-        .maybeSingle();
-      if (pregnancyError) throw pregnancyError;
-      pregnancyTerkait = pregnancy || null;
+      pregnancyTerkait = await getPregnancyById(anakTerpilih.pregnancy_id);
     }
     setKehamilanTerkait(pregnancyTerkait);
     // Usia 0–5 bulan: fokus Nutrisi adalah makanan ibu menyusui.
@@ -456,25 +431,12 @@ function Nutrisi() {
 
       // Ambil seluruh bulan berjalan agar total/tren bulanan tidak kehilangan
       // catatan yang lebih lama dari tujuh hari terakhir.
-      const mulai = awalBulan;
-      const tabel = mode !== "anak" ? "maternal_food_logs" : "food_logs";
-      const kolomRelasi = mode !== "anak" ? "pregnancy_id" : "child_id";
-      const kolomSelect =
-        mode !== "anak"
-          ? "id, pregnancy_id, nama_makanan, tanggal_konsumsi, waktu_makan, porsi, kalori_kcal, protein_g, karbohidrat_g, lemak_g, serat_g, created_at"
-          : "id, child_id, nama_makanan, tanggal_konsumsi, waktu_makan, porsi, kalori_kcal, protein_g, karbohidrat_g, lemak_g, serat_g, created_at";
-
-      const { data, error: foodError } = await supabase
-        .from(tabel)
-        .select(kolomSelect)
-        .eq(kolomRelasi, idRelasi)
-        .gte("tanggal_konsumsi", formatTanggal(mulai))
-        .lte("tanggal_konsumsi", formatTanggal(hariIni))
-        .order("tanggal_konsumsi", { ascending: true });
-
-      if (foodError) throw foodError;
-
-      return data || [];
+      return getFoodLogs({
+        idRelasi,
+        mode,
+        tanggalMulai: formatTanggal(awalBulan),
+        tanggalAkhir: formatTanggal(hariIni),
+      });
     },
     [hariIni, awalBulan, akhirBulan]
   );
@@ -501,7 +463,7 @@ function Nutrisi() {
     muatSemua();
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(() => {
+    } = onAuthStateChange(() => {
       // Hindari menjalankan permintaan Supabase di callback auth secara langsung.
       Promise.resolve().then(() => muatSemua(true));
     });
@@ -560,18 +522,14 @@ function Nutrisi() {
     }
     let pregnancyTerkait = null;
     if (pilihan.pregnancy_id) {
-      const { data, error: pregnancyError } = await supabase
-        .from("pregnancies")
-        .select("id, hpht, hpl, tanggal_persalinan, status")
-        .eq("id", pilihan.pregnancy_id)
-        .maybeSingle();
-      if (pregnancyError) {
+      try {
+        pregnancyTerkait = await getPregnancyById(pilihan.pregnancy_id);
+      } catch (pregnancyError) {
         setError(pregnancyError.message);
         setModeNutrisi("anak");
         setKehamilanTerkait(null);
         return;
       }
-      pregnancyTerkait = data || null;
     }
     setKehamilanTerkait(pregnancyTerkait);
     const umurBulan = hitungUmurBulan(pilihan.tanggal_lahir);

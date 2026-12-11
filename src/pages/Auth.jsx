@@ -277,16 +277,17 @@ function Auth() {
       await verifyRecaptchaToken(captchaToken);
 
       // 2. Jika CAPTCHA valid, lanjutkan daftar akun ke Supabase
-      const { data, error } = await supabase.auth.signUp({
-        email: registerForm.email,
-        password: registerForm.password,
-        options: {
-          data: {
-            nama: registerForm.nama,
-          },
-          emailRedirectTo: `${window.location.origin}/dashboard`,
-        },
-      });
+      
+const { data, error } = await supabase.auth.signUp({
+  email: registerForm.email,
+  password: registerForm.password,
+  options: {
+    data: {
+      nama: registerForm.nama,
+    },
+    emailRedirectTo: "https://www.dapurcerdas.xyz/dashboard",
+  },
+});
 
       if (error) {
         console.error("Register Error:", error);

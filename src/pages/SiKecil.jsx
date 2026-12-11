@@ -630,8 +630,17 @@ export default function SiKecil() {
                 ? "berbaring"
                 : "berdiri",
           });
-          if (!response.ok) throw new Error(response.status === 404 ? "Endpoint analisis WHO belum tersedia di backend." : `Server merespons ${response.status}.`);
-          hasilBaru[record.id] = { data: await response.json(), error: "", loading: false };
+          
+if (!response.ok) throw new Error(response.status === 404 ? "Endpoint analisis WHO belum tersedia di backend." : `Server merespons ${response.status}.`);
+
+const hasilResponse = await response.json();
+
+hasilBaru[record.id] = {
+  data: hasilResponse.data ?? hasilResponse,
+  error: "",
+  loading: false
+};
+
         } catch (err) {
           hasilBaru[record.id] = { data: null, error: err.message || "Gagal menghitung.", loading: false };
         }

@@ -97,9 +97,6 @@ export default function MenuSehat() {
             Menu Sehat Dapur Cerdas
           </h2>
 
-          <p className="mt-1 text-xs leading-relaxed text-slate-600 sm:text-sm">
-            Daftar menu yang tersimpan di database Supabase.
-          </p>
         </div>
       </div>
 
